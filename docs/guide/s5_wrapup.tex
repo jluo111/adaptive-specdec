@@ -1,0 +1,237 @@
+% ======================================================================================================
+\clearpage
+\section{How the decision rule evolved}\label{sec:policy}
+
+The slow loop took the most time. It went through seven versions, and each change was made after a failure
+seen on real hardware. We report this openly: the final rule was not designed in one step.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lYY}
+\toprule
+Version & Idea & What went wrong\\
+\midrule
+v1, thresholds & add verifiers above a fixed number of requests per GPU, add drafters below another &
+   the thresholds were tuned by hand for the 8B pair; on the light Azure trace it moved to 2V+2D, which was wrong\\
+v2, probe and revert & no thresholds: try a neighbouring split, compare speed before and after, keep it only if faster &
+   result depended on the starting split; probing has a cost; a wrong probe under heavy load is expensive\\
+v3, guarded probe & give up a verifier only when there is slack; abort a bad probe early; learn a speed table &
+   took the start-up ramp for pressure and locked itself at all-verifier\\
+v3.1 & fixes for those two defects &
+   under sparse load, one probe with no comparable result kept the system at the wrong split for 7 minutes\\
+v3.2 & let a clear table prediction override short-lived memories &
+   looked fixed in single runs; repeated three times, 3 of 9 scenarios each failed once\\
+v3.3 & when the load changed during a probe, compare against the old split at the \emph{new} load &
+   fixed the long-output case; the low/high/low test failed once\\
+v3.4 & apply the same comparison to the early abort; never abort a clearly faster probe &
+   low/high/low fixed; the 8B light Azure trace still fails one run in three\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{The basic difficulty.} A probe compares the speed before and after a change. But the load is different
+before and after, and speed depends on load. The load can change for two reasons:
+\begin{itemize}
+\item from outside: a burst of requests happens to arrive. A slowdown is then not the fault of the change;
+\item from the change itself: with a faster split, requests finish sooner and fewer are in flight. A lower load
+      is then evidence that the change worked.
+\end{itemize}
+The rule has to tell these apart. We tried a tolerance (``ignore the result if the load moved by more than
+30\%'') and then a table lookup (``compare with the old split at today's load''). Each has its own failure case.
+
+\textbf{An example.} 14B, generation-heavy, light load, policy v3.2. In the third run, moving to 3V+1D made
+requests 54\% faster, so the number in flight fell by 32\%. That is just above the 30\% tolerance, so the result
+was declared ``not comparable'' and the correct move was undone. In the second run the same move made the load
+fall by 28\% and was kept. The two runs ended at $-2\%$ and $-28\%$ latency relative to AR.
+
+\textbf{What we take from it.}
+\begin{itemize}
+\item A single run is not a result. The defect of v3.2 appeared only when we repeated each scenario three times.
+\item Online probing is fragile when the load moves during the probe. This is a finding about the approach, not
+      only an unfinished bug.
+\end{itemize}
+
+% ======================================================================================================
+\section{What we can and cannot claim}\label{sec:claims}
+
+\subsection{Claims the data supports}
+\begin{itemize}
+\item The benefit of SD in serving depends on the load, on the size of the verifier, and on the share of
+      generation in a request.
+\item A fixed SD split degrades badly under heavy load: 1.8 to 3.4 times the latency of AR on the real traces.
+\item Our controller captures most of the SD gain under light load and falls back to AR under heavy load,
+      keeping the worst case to 6--20\% behind stock AR.
+\item When the load changes, it beats stock AR and every fixed split over the run: +3.8\% (8B) and +7.6\% (14B)
+      throughput.
+\item Changing which GPUs draft can be done in under a second by keeping both engines loaded.
+\end{itemize}
+
+\subsection{Claims we must not make}
+\begin{itemize}
+\item ``Faster than AR under heavy load.'' It is not. Stock AR is the best configuration there.
+\item ``No tuning needed.'' The slow loop has about ten time and ratio parameters, and it was revised after
+      looking at results.
+\item ``Each policy version is better than the one before.'' On the low/high/low test the simple v1 is about as
+      good as the later ones.
+\item ``30\% faster on real workloads.'' That number is for the workload we constructed. On the production
+      traces the effect is between $-6\%$ and $+6\%$.
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+\item \textbf{Scale.} Four GPUs and four verifiers. Only three or four splits exist.
+\item \textbf{Large models.} The 32B model was measured only as a single node; larger verifiers are where SD
+      should pay most.
+\item \textbf{Fixed overhead.} About 7\% from the plug-in path in vLLM 0.32, which we cannot remove without
+      changing vLLM.
+\item \textbf{Workloads.} Trace text is borrowed from ShareGPT and the model continues text instead of
+      answering; about half of the Azure inputs are cut to 1024 tokens; BurstGPT time is compressed 35 times;
+      the low/high/low load is synthetic.
+\item \textbf{No measured comparison with SPECTRE or SpecActor.}
+\item \textbf{Repetitions.} Key scenarios were run three times; several others once.
+\item \textbf{One known failure} of the final policy (8B, light Azure trace, one run in three).
+\end{itemize}
+
+% ======================================================================================================
+\section{Deliverables and schedule}\label{sec:deliverables}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lllY}
+\toprule
+Deliverable & Planned & Status & Notes\\
+\midrule
+1. Baseline benchmark & by 10/2 & done & three verifier sizes\\
+2. Bottleneck profiling & by 10/23 & done & includes reconfiguration cost and minimum interval\\
+3. Adaptive system & 10/24--11/13 & done & started later than planned (11/21)\\
+4. Comparative evaluation & 11/14--11/27 & done & finished 11/26; see below\\
+5. Final report & 11/28--12/4 & to do & this guide is not the report\\
+6. Final submission & 12/8 & & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Compared with the plan in the midterm report, five things changed:
+\begin{enumerate}
+\item The controller does not use the stage cost model. It probes and learns a speed table instead, because
+      the cost model, measured on one GPU with a colocated drafter, did not predict the behaviour with a remote
+      drafter.
+\item The remote drafter is non-blocking and uses HTTP. The midterm plan was a blocking drafter over ZMQ.
+\item The midterm predicted that one drafter could serve two to five verifiers. That holds for the 8B pair. For
+      the 14B pair at light load, a one-to-one split is best.
+\item The main four-GPU workloads are the low/high/low test and three trace workloads. The ShareGPT rate sweep
+      of the midterm plan was run once early on and then dropped, because its points are too short for the
+      slow loop.
+\item The AR baseline became stock vLLM, which is stricter.
+\end{enumerate}
+
+Still open from the midterm plan: tables of 99th-percentile time to first token and time per token (the data is
+recorded), and GPU utilization per pool (not recorded).
+
+% ======================================================================================================
+\section{Running it}\label{sec:run}
+
+The repository README has the full instructions. In brief:
+
+{\small
+\begin{verbatim}
+bash scripts/setup_env.sh specdec && conda activate specdec
+HF_TOKEN=<token> bash scripts/download_models.sh core     # about 50 GB
+bash scripts/download_data.sh core                        # about 0.7 GB
+bash scripts/quickstart.sh 0,1                            # two GPUs, about 6 minutes
+for t in tests/*.py; do python "$t"; done                 # policy tests, no GPU
+\end{verbatim}
+}
+
+Raw experiment output (about 1 GB) and the models and datasets are not in the repository. Each number in this
+guide can be traced through \code{docs/results_summary.md} to the script in \code{scripts/experiments/} that
+produced it.
+
+% ======================================================================================================
+\section{Questions we are likely to be asked}\label{sec:faq}
+
+\textbf{Is your system faster than plain serving?}
+It depends on the load. Under light load with long outputs, yes, by 23 to 32\% in latency. When the load changes
+during a run, yes, by 4 to 8\% in throughput. Under sustained heavy load, no: it is 6 to 20\% slower, but a fixed
+SD split would be 2 to 3 times slower.
+
+\textbf{Then what is the contribution?}
+A fixed choice is wrong somewhere: AR wastes the SD gain at light load, and a fixed SD split collapses at heavy
+load. Our controller is the only configuration that is never far from the best, and it is the best when the
+load changes. The second contribution is the measurement itself: when SD pays in serving and when it does not.
+
+\textbf{What is new compared with SPECTRE and SpecActor?}
+They fix the number of drafter and verifier GPUs at launch. We change it while the system runs, in under a
+second, without restarting engines.
+
+\textbf{Is the load in your main figure real?}
+No. The prompts are a real benchmark (Spec-Bench), but the load shape, 32 then 256 then 32 concurrent
+requests, is synthetic. It was designed to test whether the system can follow a change. Real arrival times
+are used in the Azure and BurstGPT experiments.
+
+\textbf{Why does the main figure show only Spec-Bench?}
+It is the only test in which the load changes within one run, which is what the controller is for. The other
+three workloads each test one load level; their results are in Section~\ref{sec:results}.
+
+\textbf{The +7.6\%, does it hold in general?}
+No. It depends on how long the low and high phases last. In our test about 70\% of the time is low load. With
+more time at high load the advantage shrinks, because in the high phase alone we are 9\% behind AR.
+
+\textbf{Why not always use AR, if it is best under heavy load?}
+Because under light load with long outputs AR is leaving a 30\% latency reduction unused, and real load is
+light much of the time.
+
+\textbf{How do you handle many requests at once on one GPU?}
+vLLM batches them: every step produces one token for every running request (Section~\ref{sec:batching}). This is
+also why SD hurts at high load: it multiplies the tokens per step by four.
+
+\textbf{How does the controller decide?}
+Every 5 seconds: if there is a queue, take a GPU back for verification at once. Otherwise try a neighbouring
+split, measure tokens per second per request before and after, keep it if it is more than 5\% faster, undo it
+otherwise, and remember the outcome (Section~\ref{sec:slow}).
+
+\textbf{What does a role change cost?}
+Under one second, because both engines stay loaded on every GPU. Restarting an engine would take about 40
+seconds. The price of keeping both loaded is GPU memory.
+
+\textbf{Is the output the same as without SD?}
+The verifier decides every token, so the output is the verifier's. In practice a few tokens differ from a plain
+AR run where two candidates have almost the same score, because of 16-bit arithmetic. vLLM's own SD shows the
+same effect.
+
+\textbf{Why did you not test a bigger model?}
+The unquantized 32B model needs two of our GPUs per verifier, so a fleet needs eight. On a single node it
+confirms the trend: the larger the verifier, the longer SD keeps paying.
+
+\textbf{What would you do next?}
+Replace before/after probing with a decision that is robust to load changes; remove the 7\% plug-in overhead
+inside vLLM; test with larger verifiers and more GPUs; and use request traces that include text.
+
+% ======================================================================================================
+\section{Glossary}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+Term & Meaning\\
+\midrule
+AR & autoregressive decoding: the large model generates alone, one token per run\\
+SD & speculative decoding: a small model drafts, the large model verifies\\
+Drafter & the small model that proposes tokens\\
+Verifier, target & the large model whose output is served\\
+$k$ & number of tokens drafted per round; 3 in our experiments\\
+Colocated SD & drafter and verifier in one engine on one GPU (stock vLLM)\\
+Disaggregated SD & drafter and verifier as separate servers on separate GPUs\\
+3V+1D & three GPUs verify, one drafts\\
+Role & what a GPU currently does: V (verify) or D (draft)\\
+Fast loop & switches SD on or off per verifier, by its number of running requests\\
+Slow loop & changes the roles of GPUs\\
+Probe & a role change that is being evaluated\\
+Concurrency & number of requests being processed at the same moment\\
+Closed loop & a fixed number of requests is kept in flight; a new one starts when one finishes\\
+Trace & a record of real requests: arrival time and lengths\\
+TTFT, TPOT & time to first token; time per output token\\
+End-to-end latency & time from sending a request to receiving its last token\\
+KV cache & per-token state a model keeps for each running request; it limits how many tokens can be in flight\\
+vLLM & the open-source serving engine we build on\\
+\bottomrule
+\end{tabularx}
+\end{center}

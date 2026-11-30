@@ -1,0 +1,10 @@
+# large or machine-specific artefacts: never committed
+/models/
+/data/
+/results/
+__pycache__/
+*.pyc
+*.log
+*.pid
+.venv/
+.DS_Store

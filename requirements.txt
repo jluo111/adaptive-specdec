@@ -1,0 +1,10 @@
+# The remote-drafter proposers use vLLM's custom speculative-decoding interface, which changes between releases.
+# The code was developed and measured with vLLM 0.32.0 (PyTorch 2.13, CUDA 13, Python 3.12).
+vllm==0.32.0
+aiohttp>=3.9          # router/controller and the trace replayer
+httpx>=0.27           # verifier -> drafter calls inside the proposers
+pandas>=2.2           # trace handling and result tables
+numpy
+matplotlib>=3.8       # figures
+ninja                 # needed on PATH by vLLM's runtime compilation
+huggingface_hub       # provides the `hf` command used by scripts/download_models.sh

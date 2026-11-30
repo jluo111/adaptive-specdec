@@ -1,0 +1,186 @@
+% ======================================================================================================
+\section{Results}\label{sec:results}
+
+\subsection{One GPU: where speculative decoding stops paying}
+
+This is deliverable 1, the baseline. It uses vLLM's own colocated SD.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{fig1_sharegpt_vs_rate.png}
+\caption{ShareGPT rate sweep on one GPU, 8B verifier. SD lowers latency at low request rates; above about 8
+requests per second its tail latency grows much faster than AR.}
+\end{figure}
+
+On the ShareGPT sweep, SD with the 1B drafter delivers 767 tokens/s against 686 for AR at 4 requests per second,
+and 2348 against 1982 at 32. At the highest rate it still wins on throughput, but its 99th-percentile time per
+token is 1.8 times worse. On Spec-Bench with 64 requests kept in flight, AR delivers 2108 tokens/s and SD only
+1426.
+
+The table in Section~\ref{sec:whyload} summarizes three verifier sizes. Two further observations:
+\begin{itemize}
+\item A larger verifier keeps the SD gain longer (the ratio at 64 concurrent requests goes 0.68, 0.95, 1.06 for
+      8B, 14B, 32B).
+\item Quantized models break this trend. The two official quantized builds of the 32B model fit on one GPU, but
+      SD already loses at 32 concurrent requests (0.85 and 0.90). What matters is how the cost of a step grows
+      with the batch, not the parameter count.
+\end{itemize}
+
+\subsection{Profiling: the bottleneck and the cost of changing roles}
+
+This is deliverable 2. The stage cost model is in Section~\ref{sec:whyload}: verification is the stage that
+stops scaling. The other measurements:
+
+\begin{itemize}
+\item \textbf{Cold role change.} Starting a new engine takes 35 s for the 1B model, 39 s for the 8B model and
+      51 s for both together. Only 3 to 5 s of this is loading weights.
+\item \textbf{Warm role change.} Sending traffic to an engine that was loaded but idle causes one latency bump
+      of about 0.5 s spread over about five requests.
+\item \textbf{Real arrivals on one GPU.} Replaying 20 minutes of the Azure trace, the number of running
+      requests moved between 12 and 124 within minutes, crossing the SD break-even point several times. SD gave
+      no throughput gain there and its 99th-percentile time to first token was six times worse (9.4 s against
+      1.5 s).
+\end{itemize}
+
+\subsection{Does a remote drafter work at all?}\label{sec:disagg}
+
+Before building a controller we checked that SD still works when the drafter sits on another GPU. Two GPUs, 8B
+pair, output tokens per second:
+
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+Workload & AR & Colocated SD & Remote, blocking & Remote, non-blocking\\
+\midrule
+ShareGPT, 8 requests/s & 1149 & 1393 & 1113 & 1374\\
+ShareGPT, 32 requests/s & 1982 & 2348 & 1437 & 2301\\
+MT-Bench, 8 concurrent & 396 & 728 & 397 & 571\\
+Spec-Bench, 64 concurrent & 2108 & 1426 & 1154 & 1815\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item The blocking version commits the same number of tokens per round as colocated SD (3.08), so it is correct,
+      but it never beats AR.
+\item The non-blocking version matches colocated SD on ShareGPT and degrades less at high concurrency. It is
+      slower than colocated SD at low concurrency.
+\item With one drafter, only 21\% of the verifier's steps found drafts ready, and 59\% were waiting for the
+      drafter. The limit is the latency of each drafter call, not the drafter's share of GPU time. This is probably why,
+      for the 14B pair, a second drafter GPU helps (next section), although the profiling had suggested that a
+      drafter needs only 16 to 34\% of a verifier's time.
+\end{itemize}
+
+\subsection{Four GPUs, changing load}\label{sec:phased}
+
+Low/high/low test. Output tokens per second in each phase and over the whole run. The adaptive rows are means
+of three runs; the runs differ by about 1\%.
+
+\begin{center}\small
+\begin{tabular}{llrrrr}
+\toprule
+Pair & Configuration & low & high & low & whole run\\
+\midrule
+8B & Stock AR & 1601 & 8446 & 1634 & 3235\\
+8B & Static 3V+1D & 1872 & 6087 & 1867 & 3273\\
+8B & \textbf{Adaptive} & 1732 & 7474 & 1812 & \textbf{3358}\\
+\midrule
+14B & Stock AR & 896 & 4887 & 896 & 1914\\
+14B & Static 3V+1D & 957 & 3741 & 960 & 1858\\
+14B & Static 2V+2D & 1043 & 2122 & 1043 & 1560\\
+14B & Routing-only 3V+1D & 956 & 3823 & 961 & 1870\\
+14B & \textbf{Adaptive} & 1032 & 4433 & 1027 & \textbf{2059}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+How to read it:
+\begin{itemize}
+\item \textbf{Low phases.} SD wins. For 14B, two drafter GPUs are best (1043), and the controller finds that
+      split by itself (1032, +15\% over AR).
+\item \textbf{High phase.} Every fixed SD split loses badly (2V+2D drops to 43\% of AR). The controller returns
+      all GPUs to verification and reaches 91\% of AR for 14B and 88\% for 8B.
+\item \textbf{Whole run.} Adaptive is +7.6\% over stock AR for 14B and +3.8\% for 8B, and above every fixed split
+      (+10\% over the best one for 14B, +2.6\% for 8B).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\linewidth]{fleet_roles_14b_v31.png}
+\caption{The controller's decisions in one 14B run. Top: requests in flight. Bottom: number of GPUs used as
+drafters. It settles at two drafters in the low phases and zero in the high phase; the short excursions are
+probes that were reverted.}
+\end{figure}
+
+Two cautions. The whole-run number depends on how long each phase lasts; in this test about 70\% of the time is
+low load. And for the 8B pair routing-only is already within 1 to 3\% of adaptive, because switching SD off on a
+3V+1D split is nearly as good as taking the fourth GPU back.
+
+\subsection{Four GPUs, light load}
+
+Mean end-to-end latency relative to stock AR. Negative is better.
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+Workload & Pair & Best static split & Adaptive\\
+\midrule
+Generation-heavy & 14B & $-35\%$ & $-29\%$ to $-32\%$ (6 runs)\\
+Generation-heavy & 8B & $-29\%$ to $-33\%$ & $-27\%$ (1 run)\\
+Azure trace & 8B & $-10\%$ & $-5\%$, $-6\%$ and $+8\%$ (3 runs)\\
+BurstGPT trace & 8B & $-4\%$ & $-4\%$\\
+BurstGPT trace & 14B & $+6\%$ (AR is best) & $+3\%$ to $+6\%$\\
+Azure trace & 14B & $+7\%$ (AR is best) & $+6\%$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The gain of SD follows the share of generation in a request. With long outputs it is around 30\%. On the two
+production traces, which are dominated by input, it is a few percent either way, and for the 14B pair plain AR is
+the best choice even at light load.
+
+\subsection{Four GPUs, heavy load}
+
+Mean end-to-end latency relative to stock AR.
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+Workload & Pair & Static 3V+1D & Adaptive\\
+\midrule
+Azure trace & 8B & 3.4\x & $+20\%$\\
+Azure trace & 14B & 3.4\x & $+10\%$\\
+BurstGPT trace & 8B & $+82\%$ & $+20\%$\\
+BurstGPT trace & 14B & $+97\%$ & $+13\%$\\
+Generation-heavy & 14B & $+11\%$ & $+6\%$ to $+7\%$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Under heavy load three verifier GPUs cannot keep up and the queue grows; a fixed SD split is 1.8 to 3.4 times
+slower than AR on the real traces. The controller takes the drafter GPU back within about three minutes and
+avoids this. Put the other way round, on the real traces its latency is 1.5 to 3 times lower than that of the
+fixed split.
+
+It remains 6 to 20\% behind stock AR. Most of that is the fixed cost of having the plug-in attached
+(Section~\ref{sec:arbaseline}): our own fleet with zero drafters is already 11\% behind stock AR on the heavy Azure
+trace.
+
+\subsection{Summary of the results}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lYYY}
+\toprule
+Situation & Plain AR & Fixed SD split & Adaptive\\
+\midrule
+Light load, long outputs & misses a 29--35\% latency reduction & best & close to the best\\
+Light load, production traces & within a few percent & within a few percent & within a few percent\\
+Heavy load & best & 1.8--3.4\x{} slower & 6--20\% slower\\
+Changing load & below adaptive & below adaptive & best over the run\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\takeaway{No configuration is best everywhere. AR is the safe choice under heavy load, a fixed SD split under
+light load with long outputs. The adaptive controller is never the worst and never far from the best, and it is
+the best when the load changes.}
