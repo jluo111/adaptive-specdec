@@ -747,12 +747,6 @@ another repository.
 | Spec-Bench, MT-Bench, ShareGPT, HumanEval | prompts and request text | no |
 | Azure LLM inference trace, BurstGPT | arrival times and request lengths | windows selected and time rescaled by `scripts/profile/replay_trace.py` |
 
-**Team.** AMS 560, Group 19.
-
-| Member | Responsible for |
-|---|---|
-| *(to be filled in)* | |
-
 ---
 
 ## Appendix A. Results in brief
