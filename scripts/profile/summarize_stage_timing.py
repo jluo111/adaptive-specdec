@@ -14,6 +14,11 @@ R = f"{REPO}/results/profiling/stage_timing"; FIG = f"{REPO}/results/profiling/f
 C = {"ar8b": "#2a78d6", "spec_k1": "#e87ba4", "spec_k3": "#eb6834", "spec_k5": "#1baf7a", "ar1b": "#6250d6"}
 LBL = {"ar8b": "AR 8B (1 tok/step)", "ar1b": "AR 1B draft alone", "spec_k1": "Spec k=1", "spec_k3": "Spec k=3", "spec_k5": "Spec k=5"}
 D = {e: {(r["B"], r["L"]): r for r in json.load(open(f"{R}/{e}.json"))} for e in C if os.path.exists(f"{R}/{e}.json")}
+_missing = [e for e in ("ar8b", "ar1b") if e not in D]
+if _missing:
+    raise SystemExit(f"summarize_stage_timing.py needs results/profiling/stage_timing/<engine>.json for {_missing}.\n"
+                     "Run the five engines first: bash scripts/profile/launch_stage_timing.sh <five GPU ids>, or one after another: "
+                     "python scripts/profile/stage_timing.py --engine <ar8b|ar1b|spec_k1|spec_k3|spec_k5>")
 keys = sorted(D["ar8b"]); rows = []
 for (B, L) in keys:
     t8, t1 = D["ar8b"][(B, L)]["step_ms"], D["ar1b"][(B, L)]["step_ms"]

@@ -42,6 +42,7 @@ def spec_rounds(llm):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--engine", required=True); ap.add_argument("--repeats", type=int, default=2)
     a = ap.parse_args()
+    os.makedirs(OUT, exist_ok=True)   # also when the script is started directly, not through launch_stage_timing.sh
     from vllm import LLM, SamplingParams
     kw = dict(max_model_len=4096, gpu_memory_utilization=0.9, max_num_seqs=128, enable_prefix_caching=False, seed=0, disable_log_stats=False)
     if a.engine == "ar8b": llm = LLM(TARGET, **kw)

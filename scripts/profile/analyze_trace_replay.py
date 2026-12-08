@@ -30,7 +30,12 @@ def load(cfg):
                          accept_len=1 + delta("vllm:spec_decode_num_accepted_tokens_total") / delta("vllm:spec_decode_num_drafts_total") if delta("vllm:spec_decode_num_drafts_total") > 0 else np.nan))
     return pd.DataFrame(rows)
 
-cm = pd.read_csv(f"{R}/stage_timing/stage_cost_model.csv"); cm = cm[cm.L == 1024].sort_values("B")
+_cm = f"{R}/stage_timing/stage_cost_model.csv"
+if not __import__("os").path.exists(_cm):
+    raise SystemExit("analyze_trace_replay.py needs the stage cost model (results/profiling/stage_timing/stage_cost_model.csv).\n"
+                     "Produce it first: bash scripts/profile/launch_stage_timing.sh <five GPU ids>, then "
+                     "python scripts/profile/summarize_stage_timing.py")
+cm = pd.read_csv(_cm); cm = cm[cm.L == 1024].sort_values("B")
 def draft_share(B): return float(np.interp(np.log2(max(B, 1)), np.log2(cm.B), cm.k3_draft_share))
 
 dfs = {c: load(c) for c in ("ar", "draft_k3") if os.path.exists(f"{R}/trace_replay/{c}{SUFFIX}/meta.json")}

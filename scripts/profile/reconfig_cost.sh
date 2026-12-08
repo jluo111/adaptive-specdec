@@ -5,6 +5,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"   # ROOT, M (models), DS (d
 set -uo pipefail
 GPU=$1; export CUDA_VISIBLE_DEVICES=$GPU HF_HUB_OFFLINE=1
 OUT="$ROOT/results/profiling/reconfig_run2"; PORT=$((8100+GPU)); URL=http://127.0.0.1:$PORT
+mkdir -p "$OUT"
 log() { echo "[$(date '+%F %T')] $*" | tee -a "$OUT/log_gpu$GPU.txt"; }
 
 start_and_time() {  # name model [extra args...]

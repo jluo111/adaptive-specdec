@@ -6,6 +6,8 @@
 #   core      (about 50 GB)  the two verifier/drafter pairs of the four-GPU experiments
 #   baseline  (about 4 GB)   extra models of the single-GPU baseline (EAGLE-3 head, a second Qwen3 drafter)
 #   large     (about 120 GB) Qwen3-32B, unquantized and the two official quantized builds
+# or name the repositories yourself, for example only the small drafters:
+#        HF_TOKEN=<your token> bash scripts/download_models.sh Qwen/Qwen3-0.6B meta-llama/Llama-3.2-1B-Instruct
 #
 # The Llama models are gated: accept the licence on their Hugging Face pages, then pass your own access token
 # in the HF_TOKEN environment variable. The token is read from the environment only and is never written to disk.
@@ -49,7 +51,8 @@ case "$MODE" in
   baseline) LIST=("${BASELINE[@]}") ;;
   large)    LIST=("${LARGE[@]}") ;;
   all)      LIST=("${CORE[@]}" "${BASELINE[@]}" "${LARGE[@]}") ;;
-  *) echo "unknown mode '$MODE' (core | baseline | large | all)" >&2; exit 1 ;;
+  */*)      LIST=("$@") ;;                      # explicit repository ids
+  *) echo "unknown mode '$MODE' (core | baseline | large | all, or repository ids such as Qwen/Qwen3-0.6B)" >&2; exit 1 ;;
 esac
 for r in "${LIST[@]}"; do download "$r"; done
 

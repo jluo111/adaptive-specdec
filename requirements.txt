@@ -8,3 +8,13 @@ numpy
 matplotlib>=3.8       # figures
 ninja                 # needed on PATH by vLLM's runtime compilation
 huggingface_hub       # provides the `hf` command used by scripts/download_models.sh
+
+# vLLM compiles a few CUDA kernels (FlashInfer) the first time an engine starts, with the CUDA compiler that pip
+# installs. Newer builds of these five packages (13.5.x, pulled by default in December 2026) do not match the headers
+# shipped with FlashInfer 0.7.0.post1: the compilation fails and no engine starts. These are the versions we measured
+# with. requirements.lock.txt lists every package of that environment.
+nvidia-cuda-nvcc==13.4.92
+nvidia-cuda-cccl==13.3.4.3.1
+nvidia-cuda-crt==13.4.92
+nvidia-nvjitlink==13.4.92
+nvidia-nvvm==13.4.92
