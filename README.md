@@ -747,6 +747,15 @@ another repository.
 | Spec-Bench, MT-Bench, ShareGPT, HumanEval | prompts and request text | no |
 | Azure LLM inference trace, BurstGPT | arrival times and request lengths | windows selected and time rescaled by `scripts/profile/replay_trace.py` |
 
+**Team.** AMS 560, Group 19. The final report states the same division of work.
+
+| Part of the project | Members | Main files |
+|---|---|---|
+| Profiling of the original system and bottleneck analysis | Jian | `scripts/profile/`, `docs/bottleneck_analysis.md` |
+| Design and implementation of the adaptive system | Jian, Hazem | `specdec/` |
+| Benchmarks and comparison with the baselines | Rishabh | `scripts/bench/`, `scripts/fleet_*.sh` |
+| Benchmarks and analysis of latency and throughput | Alexander | `scripts/bench/`, `docs/results_summary.md` |
+
 ---
 
 ## Appendix A. Results in brief
